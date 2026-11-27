@@ -1,0 +1,42 @@
+---
+# Docker-scenario verification: package presence plus a live version
+# query (mariadb is started by the package postinst via systemd).
+# Service-facts assertions are skipped per boilerplate convention —
+# the functional query below already proves the server is up.
+- name: Verify MariaDB installation (docker)
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Verify | MariaDB server package is installed
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Assert MariaDB server present
+      ansible.builtin.assert:
+        that:
+          - >-
+            'mariadb-server' in ansible_facts.packages
+            or 'MariaDB-server' in ansible_facts.packages
+            or 'mariadb' in ansible_facts.packages
+        fail_msg: "MariaDB server package is not installed"
+        success_msg: "MariaDB server package is installed"
+
+    - name: Verify | Query server version with root credentials
+      ansible.builtin.command:
+        cmd: mariadb --defaults-file=/root/.my.cnf -N -B -e "SELECT VERSION();"
+      register: mariadb_version_query
+      changed_when: false
+
+    - name: Verify | Assert reported version is expected series
+      ansible.builtin.assert:
+        that:
+          - mariadb_version_query.stdout.startswith(mariadb_expected_series)
+        fail_msg: >-
+          Expected MariaDB {{ mariadb_expected_series }}, server reports:
+          {{ mariadb_version_query.stdout }}
+        success_msg: "Server reports {{ mariadb_version_query.stdout }}"
+
+    - name: Verify | Report installed MariaDB version
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: MariaDB {{ mariadb_version_query.stdout }} (expected {{ mariadb_expected_series }})"

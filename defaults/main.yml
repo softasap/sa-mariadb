@@ -1,24 +1,54 @@
 ---
 # defaults file for sa-mariadb
 
-  role_dir: "{{role_path}}"
+role_dir: "{{ role_path }}"
 
-  mariadb_system_user: mysql
-  mariadb_system_group: mysql
-  mariadb_family: "10.3"
-  mariadb_bind_to: 127.0.0.1
+# MariaDB release to install from the official mariadb.org repositories
+# (deb.mariadb.org / yum.mariadb.org):
+#   lts        - newest LTS of `mariadb_lts_series` (11.4 or 11.8 as of 2026)
+#   "11.8"     - concrete series, always latest of that series
+#   "11.8.8"   - concrete version pin (package version glob)
+# Overriding mariadb_repo_url parts directly bypasses this resolution.
+mariadb_release: lts
+mariadb_lts_series: "11.8"
 
-  mysql_host: "127.0.0.1"
-  option_harden_mysql: true
-  option_install_python: true
+# Package state for the server package. `latest` tracks the newest build in
+# the enabled series; a concrete mariadb_release pin forces state `present`
+# with a version glob regardless of this setting.
+mariadb_state: latest
 
-  mysql_root_user: root
-  mysql_root_password: devroot
+# Alpine is NOT served by mariadb.org (no apk repository) - the role installs
+# the distribution package there and this selector is ignored.
+# mariadb_use_distro_repo: false  # (reserved for future override, not implemented)
 
+mariadb_root_user: root
+# Default root password: "development root". Must not contain '#' or ';':
+# MariaDB option files (/root/.my.cnf) treat them as comment starters, which
+# silently truncates the password and breaks client logins.
+mariadb_root_password: Devroot1!
 
-  mycnf_base_properties: []
-#    - {regexp: "^#* *bind-address.*", line: "bind-address = {{mariadb_bind_to}}"}
+# Run idempotent hardening (remove anonymous users, remote root, test
+# database) after install. Requires a running server - skipped when
+# docker_test is defined (containers have no systemd PID 1).
+option_harden_mysql: true
 
-# For installation in VPC we really don't have brute force attacks
-  mycnf_extra_properties: []
-#    - {regexp: "^#* *max_connect_errors", line: "max_connect_errors = 4294967295", insertafter: '\[mysqld\]'}
+# [mariadb] settings rendered into the distro drop-in config
+# (/etc/mysql/mariadb.conf.d/ on Debian-family, /etc/my.cnf.d/ elsewhere).
+mariadb_settings: {}
+#  max_connections: 200
+#  bind-address: 127.0.0.1
+
+# Databases / users managed via the mysql_* collection modules. Logins go
+# via the unix socket (robust on all supported platforms; TCP 127.0.0.1
+# depends on name resolution mapping it to the 'localhost' account).
+mysql_host: "localhost"
+mariadb_socket: "{{ '/var/lib/mysql/mysql.sock' if ansible_os_family == 'RedHat' else '/run/mysqld/mysqld.sock' }}"
+mysql_databases: []
+#  - name: app_db
+#    encoding: utf8mb4
+#    collation: utf8mb4_general_ci
+mysql_users: []
+#  - name: app_user
+#    host: "%"
+#    password: secret
+#    priv: "app_db.*:ALL"

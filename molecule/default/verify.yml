@@ -1,0 +1,82 @@
+---
+# Verifies MariaDB is really installed, the service is up, root login with
+# the configured password works, and the server reports the expected
+# series (host var mariadb_expected_series, set per platform in
+# molecule.yml: 11.4 / 11.8 from mariadb.org, 10.11 distro package on
+# Alpine).
+- name: Verify MariaDB installation
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Verify | MariaDB server package is installed
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Assert MariaDB server present
+      ansible.builtin.assert:
+        that:
+          - >-
+            'mariadb-server' in ansible_facts.packages
+            or 'MariaDB-server' in ansible_facts.packages
+            or 'mariadb' in ansible_facts.packages
+        fail_msg: "MariaDB server package is not installed"
+        success_msg: "MariaDB server package is installed"
+
+    - name: Verify | Collect service facts
+      ansible.builtin.service_facts:
+
+    - name: Verify | Assert mariadb service running
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['mariadb.service'].state == 'running'
+        fail_msg: "mariadb service is not running"
+        success_msg: "mariadb service is running"
+      when: ansible_facts.services['mariadb.service'] is defined
+
+    - name: Verify | Query server version with root credentials
+      ansible.builtin.command:
+        cmd: mariadb --defaults-file=/root/.my.cnf -N -B -e "SELECT VERSION();"
+      register: mariadb_version_query
+      changed_when: false
+
+    - name: Verify | Assert reported version is expected series
+      ansible.builtin.assert:
+        that:
+          - mariadb_version_query.stdout.startswith(mariadb_expected_series)
+        fail_msg: >-
+          Expected MariaDB {{ mariadb_expected_series }}, server reports:
+          {{ mariadb_version_query.stdout }}
+        success_msg: "Server reports {{ mariadb_version_query.stdout }}"
+
+    - name: Verify | Assert anonymous users are gone
+      ansible.builtin.command:
+        cmd: mariadb --defaults-file=/root/.my.cnf -N -B -e "SELECT COUNT(*) FROM mysql.user WHERE User='';"
+      register: mariadb_anonymous_count
+      changed_when: false
+
+    - name: Verify | Assert no anonymous accounts
+      ansible.builtin.assert:
+        that:
+          - mariadb_anonymous_count.stdout | int == 0
+        fail_msg: "Anonymous MariaDB accounts remain"
+        success_msg: "No anonymous MariaDB accounts"
+
+    - name: Verify | Connect to app database with app credentials
+      ansible.builtin.command:
+        cmd: >-
+          mariadb -u app -p'App#2026' -h localhost -N -B -e
+          "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='app';"
+      register: mariadb_app_login
+      changed_when: false
+
+    - name: Verify | Assert app user can use the app database
+      ansible.builtin.assert:
+        that:
+          - mariadb_app_login.rc == 0
+        fail_msg: "app@app login or USE app failed"
+        success_msg: "app user connects to app database"
+
+    - name: Verify | Report installed MariaDB version
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: MariaDB {{ mariadb_version_query.stdout }} (expected {{ mariadb_expected_series }})"

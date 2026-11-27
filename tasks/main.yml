@@ -1,17 +1,17 @@
 ---
 # tasks file for sa-mariadb
 
-  - include: tasks_python.yml
-    when: option_install_python
+- name: MARIADB | Install server from mariadb.org (or distro repos on Alpine)
+  ansible.builtin.include_tasks: tasks_mariadb.yml
 
-  - include: tasks_mariadb.yml
+- name: MARIADB | Harden default installation
+  ansible.builtin.include_tasks: tasks_mysql_harden.yml
+  when:
+    - option_harden_mysql | bool
+    - docker_test is not defined
 
-  - include: tasks_mariadb_cfg_patch.yml
+- name: MARIADB | Configure databases and users
+  ansible.builtin.include_tasks: tasks_dbs_configure.yml
 
-  - include: tasks_mysql_harden.yml
-    when: option_harden_mysql
-
-  - include: tasks_dbs_configure.yml
-
-  - include: tasks_console_helper.yml
-
+- name: MARIADB | Install console helper for the ansible user
+  ansible.builtin.include_tasks: tasks_console_helper.yml

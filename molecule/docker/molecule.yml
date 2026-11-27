@@ -1,0 +1,60 @@
+---
+# CI scenario (GitHub runners have no KVM): geerlingguy systemd images.
+# Suite reality (2026-11): MariaDB 11.4 serves no ubuntu-26.04 (resolute)
+# repository, so ubuntu2604 runs 11.8 only.
+dependency:
+  name: galaxy
+driver:
+  name: docker
+# NOTE: rocky9 (geerlingguy/docker-rockylinux9-ansible) is deliberately
+# NOT tested here: the image's sudo PAM account stage fails inside a
+# container (nsswitch sss + no sssd -> "Authentication service cannot
+# retrieve authentication info"), which breaks ansible before the role
+# runs. EL is covered by the libvirt default scenario instead. Alpine has
+# no ansible-ready docker image with OpenRC - covered by libvirt too.
+platforms:
+  - name: ubuntu2404-mariadb114
+    image: "geerlingguy/docker-ubuntu2404-ansible:latest"
+    command: ${MOLECULE_DOCKER_COMMAND:-""}
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    cgroupns_mode: host
+    privileged: true
+    pre_build_image: true
+  - name: ubuntu2404-mariadb118
+    image: "geerlingguy/docker-ubuntu2404-ansible:latest"
+    command: ${MOLECULE_DOCKER_COMMAND:-""}
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    cgroupns_mode: host
+    privileged: true
+    pre_build_image: true
+  - name: ubuntu2604-mariadb118
+    image: "geerlingguy/docker-ubuntu2604-ansible:latest"
+    command: ${MOLECULE_DOCKER_COMMAND:-""}
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    cgroupns_mode: host
+    privileged: true
+    pre_build_image: true
+provisioner:
+  name: ansible
+  log: true
+  inventory:
+    host_vars:
+      ubuntu2404-mariadb114:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+        mariadb_release: "11.4"
+        mariadb_expected_series: "11.4"
+      ubuntu2404-mariadb118:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+        mariadb_release: lts
+        mariadb_expected_series: "11.8"
+      ubuntu2604-mariadb118:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+        mariadb_release: lts
+        mariadb_expected_series: "11.8"
+verifier:
+  name: ansible
+scenario:
+  name: docker

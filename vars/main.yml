@@ -1,2 +1,11 @@
 ---
 # vars file for sa-mariadb
+
+# mariadb.org publishes one repository per series - the URL is derived from
+# the series directly, so unlike repo.mysql.com there is no component map.
+# This list only feeds the assert error message and LTS resolution.
+mariadb_supported_series:
+  - "11.4"
+  - "11.8"
+  - "12.3"
+  - "13.0"

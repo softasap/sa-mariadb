@@ -1,18 +1,31 @@
 ---
+# Console helper for the ansible (remote) user: grc colorizer config
+# and a personal .my.cnf pointing at the root credentials.
 
-  - name: MariaDB | Install colorer grc
-    package: name="grc" state="present"
-    retries: 3
-    register: result
-    until: not result is failed
-    become: yes
-    tags: mysql
+- name: MARIADB | Install colorer grc
+  ansible.builtin.package:
+    name: grc
+    state: present
+  retries: 3
+  register: result
+  until: result is not failed
+  # EPEL is installed by tasks_mariadb.yml on EL; Alpine does not package
+  # grc at all - tolerate absence instead of failing the run.
+  failed_when: false
+  become: true
 
-  - name: MariaDB | Template colorer to current user
-    template: src="{{ role_dir }}/templates/grcat.mysql" dest="~/grcat.mysql"
-    tags: psql
+- name: MARIADB | Template colorer to current user
+  ansible.builtin.template:
+    src: grcat.mysql.j2
+    dest: ~/grcat.mysql
+    mode: "0644"
 
-  - name: MariaDB | mysql.cnf to current user
-    template: src="{{ role_dir }}/templates/my.cnf.j2" dest="~/.my.cnf"
-    tags: psql
-
+- name: MARIADB | my.cnf to current user
+  ansible.builtin.template:
+    src: my.cnf.j2
+    dest: ~/.my.cnf
+    mode: "0600"
+  # /root/.my.cnf is managed with root credentials in tasks_mariadb.yml;
+  # skip when connected as root so the two templates do not clobber
+  # each other on every run (breaks molecule idempotence).
+  when: ansible_env.HOME != '/root'
