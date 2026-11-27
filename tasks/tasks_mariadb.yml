@@ -1,86 +1,288 @@
 ---
-  # Parameters:
-  #  mysql_root_password
+# Installs MariaDB from the official mariadb.org repositories:
+#   Debian/Ubuntu -> apt (deb822), EL 9 -> yum/dnf.
+# Alpine has no mariadb.org apk repository - the distro package is used
+# there and the series selector is ignored.
+#
+# Release selection (defaults/main.yml):
+#   mariadb_release: lts           -> mariadb_lts_series (default "11.8")
+#   mariadb_release: "11.4"       -> concrete series, always latest of it
+#   mariadb_release: "11.8.8"     -> pinned version (package version glob)
 
-  - name: MariaDB | Check if is installed
-    command: test -x /usr/bin/mysql
-    register: mariadb_present
-    ignore_errors: yes
-    tags:
-      - mariadb
-      - skip_ansible_lint
+- name: MARIADB | Resolve target series from mariadb_release
+  ansible.builtin.set_fact:
+    mariadb_series: >-
+      {{ mariadb_lts_series if mariadb_release == 'lts'
+         else mariadb_release.split('.')[0:2] | join('.') }}
+    mariadb_version_pinned: "{{ mariadb_release.split('.') | length >= 3 }}"
 
-  - name: MariaDB | Add repo key
-    apt_key: id=1BB943DB url=http://keyserver.ubuntu.com/pks/lookup?op=get&search=0xCBCB082A1BB943DB state=present
-    retries: 3
-    register: result
-    until: not result is failed
-    become: yes
-    when: mariadb_present is failed
-    tags:
-      - mariadb
+- name: MARIADB | Validate release selection
+  ansible.builtin.assert:
+    that:
+      - mariadb_series in mariadb_supported_series
+    fail_msg: >-
+      mariadb_release='{{ mariadb_release }}' resolves to unsupported series
+      {{ mariadb_series }}. Supported series: {{ mariadb_supported_series | join(', ') }}.
+      Alpine hosts always install the distribution package instead.
 
+- name: MARIADB | Validate root password is option-file safe
+  ansible.builtin.assert:
+    that:
+      - mariadb_root_password is not search('[#;]')
+      - mariadb_root_password | length > 0
+    fail_msg: >-
+      mariadb_root_password must not contain '#' or ';' - MariaDB option
+      files (/root/.my.cnf) treat them as comment starters, which
+      silently truncates the password and breaks client logins.
 
-  - name: MariaDB | Add repo key
-    apt_key:
-      keyserver: keyserver.ubuntu.com
-      id: F1656F24C74CD1D8
-    retries: 3
-    register: result
-    until: not result is failed
-    become: yes
-    when: mariadb_present is failed
-    tags:
-      - mariadb
+- name: MARIADB | Check if server binary is already present
+  ansible.builtin.command:
+    # client binary ships with the server everywhere; sbin not always on PATH
+    cmd: test -x /usr/bin/mariadb
+  register: mariadb_present
+  changed_when: false
+  failed_when: false
 
-  - name: MariaDB | Add deb repo
-    apt_repository:
-      repo: 'deb http://ams2.mirrors.digitalocean.com/mariadb/repo/{{ mariadb_family }}/ubuntu {{ ansible_distribution_release | lower }} main'
-      state: present
-    become: yes
-    when: mariadb_present is failed
-    tags:
-      - mariadb
+- name: MARIADB | Install (Debian-based systems)
+  when: ansible_os_family == "Debian"
+  block:
 
-  - name: MariaDB | Add src repo
-    apt_repository:
-      repo: 'deb-src http://ams2.mirrors.digitalocean.com/mariadb/repo/{{ mariadb_family }}/ubuntu {{ ansible_distribution_release | lower }} main'
-      state: present
-    become: yes
-    when: mariadb_present is failed
-    tags:
-      - mariadb
+    - name: MARIADB | Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 86400
+      become: true
 
-  - name: MariaDB | Preset root password
-    debconf:
-      name: mariadb-server
-      question: "{{ item }}"
-      vtype: password
-      value: "{{ mysql_root_password }}"
-    with_items:
-      - mysql-server/root_password
-      - mysql-server/root_password_again
-    become: yes
-    when: mariadb_present is failed
-    tags:
-      - mariadb
+    - name: MARIADB | Install repository prerequisites
+      ansible.builtin.apt:
+        name:
+          - gnupg
+          - ca-certificates
+          - python3-debian
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
 
-  - name: MariaDB | Install Server
-    apt: update-cache=yes force=yes state=present pkg=mariadb-server
-    retries: 3
-    register: result
-    until: not result is failed
-    become: yes
-    when: mariadb_present is failed
-    tags:
-      - mariadb
+    - name: MARIADB | Fetch MariaDB signing key
+      ansible.builtin.get_url:
+        # MariaDB release signing key F1656F24C74CD1D8, valid for both the
+        # yum and the deb repository signatures. The former
+        # deb.mariadb.org/mariadb_release_signing_key.* URLs are gone.
+        url: https://yum.mariadb.org/RPM-GPG-KEY-MariaDB
+        dest: /tmp/mariadb_signing.key
+        mode: "0644"
+        force: true
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
 
-  - name: MariaDB | Install Client tools
-    apt: update-cache=yes force=yes state=present pkg=mariadb-client
-    retries: 3
-    register: result
-    until: not result is failed
-    become: yes
-    when: mariadb_present is failed
-    tags:
-      - mariadb
+    - name: MARIADB | Dearmor MariaDB signing key into keyring
+      ansible.builtin.command:
+        cmd: gpg --dearmor -o /usr/share/keyrings/mariadb-keyring.gpg /tmp/mariadb_signing.key
+        creates: /usr/share/keyrings/mariadb-keyring.gpg
+      become: true
+
+    - name: MARIADB | Add mariadb.org apt repository
+      ansible.builtin.deb822_repository:
+        name: mariadb
+        types:
+          - deb
+        uris:
+          - "https://deb.mariadb.org/{{ mariadb_series }}/{{ ansible_distribution | lower }}"
+        suites:
+          - "{{ ansible_distribution_release }}"
+        components:
+          - main
+        signed_by: /usr/share/keyrings/mariadb-keyring.gpg
+        state: present
+        enabled: true
+      register: mariadb_repo_added
+      become: true
+
+    - name: MARIADB | Prefer mariadb.org packages over distribution packages
+      ansible.builtin.copy:
+        dest: /etc/apt/preferences.d/99-mariadb
+        content: |
+          Package: *
+          Pin: origin deb.mariadb.org
+          Pin-Priority: 900
+        mode: "0644"
+      become: true
+
+    - name: MARIADB | Install server
+      ansible.builtin.apt:
+        # mariadb.org versions carry epoch "1:" (e.g. 1:11.8.8+maria~ubu2404)
+        name: "{{ ['mariadb-server=1:' ~ mariadb_release ~ '*'] if mariadb_version_pinned | bool
+                  else ['mariadb-server'] }}"
+        state: "{{ 'present' if mariadb_version_pinned | bool else mariadb_state }}"
+        update_cache: true
+        # Force a real refresh right after the repository was added; on
+        # re-runs the cache is reused so the task stays idempotent.
+        cache_valid_time: "{{ 0 if mariadb_repo_added is changed else 86400 }}"
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: MARIADB | Restart mariadb
+
+- name: MARIADB | Install (EL 9 systems)
+  when: ansible_os_family == "RedHat"
+  block:
+
+    - name: MARIADB | Install repository prerequisites
+      ansible.builtin.package:
+        name:
+          - gnupg2
+          - ca-certificates
+        state: present
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+
+    - name: MARIADB | Install EPEL repository if absent
+      # grc (console colorizer) lives in EPEL on EL. PyMySQL does NOT -
+      # it ships in AppStream as python3-PyMySQL.
+      ansible.builtin.package:
+        name: epel-release
+        state: present
+      when: ansible_distribution in ['RedHat', 'Rocky', 'AlmaLinux']
+      failed_when: false
+      register: mariadb_epel_install
+      become: true
+
+    - name: MARIADB | Add mariadb.org yum repository
+      ansible.builtin.yum_repository:
+        name: mariadb
+        description: mariadb.org MariaDB {{ mariadb_series }}
+        baseurl: "https://yum.mariadb.org/{{ mariadb_series }}/rockylinux{{ ansible_distribution_major_version }}-amd64/"
+        gpgkey: https://yum.mariadb.org/RPM-GPG-KEY-MariaDB
+        gpgcheck: true
+        enabled: true
+      become: true
+
+    - name: MARIADB | Install server
+      ansible.builtin.package:
+        name: "{{ ['MariaDB-server-' ~ mariadb_release ~ '*'] if mariadb_version_pinned | bool
+                  else ['MariaDB-server'] }}"
+        state: "{{ 'present' if mariadb_version_pinned | bool else mariadb_state }}"
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: MARIADB | Restart mariadb
+
+- name: MARIADB | Install (Alpine)
+  when: ansible_os_family == "Alpine"
+  block:
+
+    - name: MARIADB | Read apk repositories
+      ansible.builtin.slurp:
+        src: /etc/apk/repositories
+      register: mariadb_apk_repos
+      become: true
+
+    - name: MARIADB | Enable apk community repository (hosts py3-pymysql)
+      # Minimal Alpine installs ship the main repository only; py3-pymysql
+      # lives in community. Derive the URL from the existing main entry so
+      # any configured mirror is preserved.
+      ansible.builtin.lineinfile:
+        path: /etc/apk/repositories
+        line: "{{ (mariadb_apk_repos.content | b64decode).splitlines()
+                  | select('match', '.*/main$') | list | first
+                  | regex_replace('/main$', '/community') }}"
+        state: present
+      become: true
+
+    - name: MARIADB | Refresh apk index
+      ansible.builtin.command:
+        cmd: apk update
+      changed_when: false
+      become: true
+
+    - name: MARIADB | Install server from distribution repository
+      # mariadb.org publishes no apk repository - Alpine runs the distro
+      # package, so mariadb_release does not select anything here.
+      ansible.builtin.package:
+        name:
+          - mariadb
+          - mariadb-client
+        state: "{{ mariadb_state }}"
+      retries: 3
+      register: result
+      until: result is not failed
+      become: true
+      notify: MARIADB | Restart mariadb
+
+    - name: MARIADB | Initialize data directory (fresh install)
+      # The Alpine package ships with an empty /var/lib/mysql - the service
+      # refuses to start until the system tables exist. --user=mysql is
+      # required: without it the files are created root-owned and mariadbd
+      # (running as the mysql user) crashes on first start. creates: keeps
+      # the task idempotent on re-runs.
+      ansible.builtin.command:
+        cmd: mariadb-install-db --datadir=/var/lib/mysql --user=mysql
+        creates: /var/lib/mysql/mysql
+      become: true
+
+- name: MARIADB | Install PyMySQL driver
+  ansible.builtin.package:
+    # EL AppStream: python3-PyMySQL; Alpine: py3-pymysql (community)
+    name: "{{ 'py3-pymysql' if ansible_os_family == 'Alpine'
+              else 'python3-PyMySQL' if ansible_os_family == 'RedHat'
+              else 'python3-pymysql' }}"
+    state: present
+  retries: 3
+  register: result
+  until: result is not failed
+  become: true
+
+- name: MARIADB | Ensure service is running
+  ansible.builtin.service:
+    name: mariadb
+    state: started
+    enabled: true
+  become: true
+  when: docker_test is not defined
+
+# mariadb.org and Alpine packages have no debconf preseed: a fresh install
+# leaves root@localhost with empty password (auth via unix socket only),
+# hence this block sits AFTER the service-start task and runs on fresh
+# installs only. Re-runs are guarded by the binary presence check.
+- name: MARIADB | Set root password (fresh install)
+  when:
+    - mariadb_present.rc != 0
+    - docker_test is not defined
+  block:
+    - name: MARIADB | Alter root password to configured value
+      # Socket connection: fresh root@localhost authenticates via the
+      # unix_socket plugin as the OS user (play runs with become).
+      ansible.mysql.mysql_query:
+        query:
+          - ALTER USER '{{ mariadb_root_user }}'@'localhost' IDENTIFIED BY '{{ mariadb_root_password }}'
+          - FLUSH PRIVILEGES
+        login_unix_socket: "{{ mariadb_socket }}"
+        login_user: root
+      no_log: true
+      become: true
+
+- name: MARIADB | Render server settings drop-in
+  ansible.builtin.template:
+    src: mariadb/99-sa-mariadb.cnf.j2
+    dest: "{{ '/etc/mysql/mariadb.conf.d/99-sa-mariadb.cnf' if ansible_os_family == 'Debian'
+              else '/etc/my.cnf.d/99-sa-mariadb.cnf' }}"
+    mode: "0644"
+  when: mariadb_settings | length > 0
+  become: true
+  notify: MARIADB | Restart mariadb
+
+- name: MARIADB | Write root client credentials
+  ansible.builtin.template:
+    src: root/my.cnf.j2
+    dest: /root/.my.cnf
+    mode: "0600"
+  no_log: true
+  become: true

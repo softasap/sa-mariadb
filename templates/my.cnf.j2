@@ -1,3 +1,6 @@
-[mysql]
-pager  = grcat ~/grcat.mysql
-
+# Managed by sa-mariadb role - manual changes will be overwritten.
+[client]
+user = {{ mariadb_root_user }}
+password = {{ mariadb_root_password }}
+host = {{ mysql_host }}
+socket = {{ mariadb_socket }}

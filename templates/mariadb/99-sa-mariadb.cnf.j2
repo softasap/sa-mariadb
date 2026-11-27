@@ -1,0 +1,5 @@
+# Managed by sa-mariadb role - manual changes will be overwritten.
+[mariadb]
+{% for key, value in mariadb_settings.items() %}
+{{ key }} = {{ value }}
+{% endfor %}

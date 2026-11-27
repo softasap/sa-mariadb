@@ -1,92 +1,83 @@
 sa-mariadb
 ==========
 
-[![Build Status](https://travis-ci.org/softasap/sa-mariadb.svg?branch=master)](https://travis-ci.org/softasap/sa-mariadb)
+Installs MariaDB from the official `mariadb.org` repositories
+(Debian/Ubuntu via apt from `deb.mariadb.org`, EL 9 via yum from
+`yum.mariadb.org`) — LTS (11.4 / 11.8) by default, with optional
+hardening, database/user management and console colorizer. Alpine is
+supported via the distribution package (mariadb.org publishes no apk
+repository there).
 
-MariaDB is dropin replacement for mysql with own features
+Release selection
+-----------------
 
-Example of usage (all parameters are optional)
-
-Simple
-
-```
+```YAML
   roles:
-    - {
-        role: "sa-mariadb"
-      }
+    - role: "sa-mariadb"                # newest MariaDB 11.8 LTS (default)
 ```
+
+```YAML
+  roles:
+    - role: "sa-mariadb"
+      mariadb_release: "11.4"           # previous LTS series
+      # mariadb_release: "11.8.8"      # or pinned version (package glob)
+```
+
+Full parameter list (all optional):
+
+| Variable               | Default     | Description                                            |
+|------------------------|-------------|--------------------------------------------------------|
+| `mariadb_release`      | `lts`       | `lts`, series (`"11.4"`, `"11.8"`, `"12.3"`, `"13.0"`) or pinned version (`"11.8.8"`); ignored on Alpine |
+| `mariadb_lts_series`   | `"11.8"`    | Which LTS `mariadb_release: lts` resolves to            |
+| `mariadb_state`        | `latest`    | Package state (`latest` tracks the enabled series)     |
+| `mariadb_root_user`    | `root`      | Administrative user                                     |
+| `mariadb_root_password`| `Devroot1!` | Root password ("development root"; must not contain `#`/`;` — option files treat them as comments — set right after install via socket) |
+| `mariadb_socket`       | derived     | Unix socket path per OS family                         |
+| `option_harden_mysql`  | `true`      | Remove anonymous users, remote root, test database     |
+| `mariadb_settings`     | `{}`        | Rendered into the distro drop-in `99-sa-mariadb.cnf`    |
+| `mysql_databases`      | `[]`        | Databases to create                                     |
+| `mysql_users`          | `[]`        | Users to create                                         |
 
 Advanced:
 
-```
+```YAML
   roles:
-    - {
-        role: "sa-mariadb",
-        mariadb_family: "10.1",
-        mariadb_bind_to: 127.0.0.1,
-
-        mysql_host: "127.0.0.1",
-        mysql_root_user: root,
-        mysql_root_password: caspiwrocl,
-
-        # For installation in VPC we really don't have brute force attacks
-        mycnf_extra_properties:
-           - {regexp: "^#* *max_connect_errors", line: "max_connect_errors = 4294967295", insertafter: '\[mysqld\]'}        
-      }
+    - role: "sa-mariadb"
+      mariadb_release: "11.4"
+      mariadb_root_password: "s3cr3t"
+      mariadb_settings:
+        max_connections: 200
+        bind-address: "0.0.0.0"
+      mysql_databases:
+        - name: app_db
+          encoding: utf8mb4
+          collation: utf8mb4_general_ci
+      mysql_users:
+        - name: app_user
+          host: "%"
+          password: dYud8LHBBptGN96LSn0e
+          priv: "app_db.*:ALL"
 ```
 
+Testing
+-------
 
-
-
-Note: if you ever needed to downgrade mysql on xenial to 5.6 rather than default 5.7 available now - use this replacement role `sa-mysql56`:
-
-https://github.com/softasap/sa-mysql56
-
+- libvirt acceptance matrix (every supported OS × both LTS series, plus
+  Rocky 9 and Alpine 3.19): `make molecule-libvirt`
+- docker scenario (CI parity): `make molecule-docker`
 
 Usage with ansible galaxy workflow
 ----------------------------------
 
 If you installed the sa-mariadb role using the command
+`ansible-galaxy install softasap.sa_mariadb`, add the role to your playbook:
 
+    - hosts: servers
+      roles:
+        - role: softasap.sa_mariadb
 
-`
-   ansible-galaxy install softasap.sa-mariadb
-`
+Dependencies
+------------
 
-the role will be available in the folder library/softasap.sa-mariadb
-Please adjust the path accordingly.
-
-```YAML
-
-     - {
-         role: "softasap.sa-mariadb"
-       }
-
-```
-
-requirements.yml snippet: 
-
-```YAML
-- src: softasap.sa-mariadb
-  name: sa-mariadb
-```
-
-
-
-
-Copyright and license
----------------------
-
-Code is dual licensed under the [BSD 3 clause] (https://opensource.org/licenses/BSD-3-Clause) and the [MIT License] (http://opensource.org/licenses/MIT). Choose the one that suits you best.
-
-Reach us:
-
-Subscribe for roles updates at [FB] (https://www.facebook.com/SoftAsap/)
-
-Join gitter discussion channel at [Gitter](https://gitter.im/softasap)
-
-Discover other roles at  http://www.softasap.com/roles/registry_generated.html
-
-visit our blog at http://www.softasap.com/blog/archive.html
-
-
+- `community.mysql` collection (database/user management).
+- PyMySQL on the target (installed by the role).
