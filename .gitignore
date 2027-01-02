@@ -24,3 +24,4 @@ zcode.json
 .gitattributes
 AGENTS.md
 graphify-out/
+.python-version
